@@ -32,6 +32,23 @@ jobs:
           cache: maven
           cache-dependency-path: ${{ matrix.service }}/pom.xml
 
+      # mvnw downloads Maven itself on first run; cache it and retry so a flaky
+      # download from Maven Central doesn't fail the build.
+      - name: Cache Maven wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles(format('{0}/.mvn/wrapper/maven-wrapper.properties', matrix.service)) }}
+
+      - name: Set up Maven wrapper (with retries)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./mvnw -B -v && exit 0
+            echo "Maven wrapper download failed (attempt $attempt), retrying in $((attempt * 10))s..."
+            sleep $((attempt * 10))
+          done
+          exit 1
+
       # Unit tests + integration tests (order/notification start Postgres/Kafka via Testcontainers;
       # Docker is available on ubuntu-latest runners).
       - name: Build and test
