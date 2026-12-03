@@ -11,6 +11,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  avro-schemas:
+    name: avro schemas in sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # order-service (producer) owns the schema; consumers keep an identical copy.
+      # Compatibility with released versions is checked by OrderCreatedEventSchemaCompatibilityTest.
+      - name: Consumer copies match the producer schema
+        run: |
+          diff -u order/src/main/avro/OrderCreatedEvent.avsc notification/src/main/avro/OrderCreatedEvent.avsc \
+            && echo "OrderCreatedEvent.avsc is identical in order and notification"
+
   test:
     name: test (${{ matrix.service }})
     runs-on: ubuntu-latest
