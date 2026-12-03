@@ -85,6 +85,22 @@ services:
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+    depends_on:
+      - kafka
+      - schema-registry
+    networks:
+      - backend
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.5.0
+    container_name: schema-registry
+    ports:
+      - "8085:8081" # Schema Registry REST API (http://localhost:8085/subjects)
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
     depends_on:
       - kafka
     networks:
@@ -234,6 +250,8 @@ services:
     depends_on:
       mongo:
         condition: service_started
+      schema-registry:
+        condition: service_started
       rabbitmq:
         condition: service_started
       eureka:
@@ -253,6 +271,7 @@ services:
     depends_on:
       - mongo
       - rabbitmq
+      - schema-registry
       - eureka
       - keycloak
       - config-server
