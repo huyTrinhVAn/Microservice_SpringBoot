@@ -1,11 +1,15 @@
 package com.ecommerce.order;
 
+import com.ecommerce.events.OrderCreatedEvent;
+import com.ecommerce.events.OrderEventStatus;
 import com.ecommerce.order.clients.ProductServiceClient;
 import com.ecommerce.order.clients.UserServiceClient;
 import com.ecommerce.order.dtos.ProductResponse;
 import com.ecommerce.order.dtos.UserResponse;
 import com.ecommerce.order.repositories.CartItemRepository;
 import com.ecommerce.order.repositories.OrderRepository;
+import io.confluent.kafka.serializers.KafkaAvroDeserializer;
+import io.confluent.kafka.serializers.KafkaAvroDeserializerConfig;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -20,8 +24,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -39,23 +41,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * End-to-end test of order-service: HTTP -> Postgres -> Kafka.
- * Postgres and Kafka run in Docker via Testcontainers; product/user services are mocked.
+ * End-to-end test of order-service: HTTP -> Postgres -> Kafka (Avro).
+ * Postgres and Kafka run in Docker via Testcontainers; product/user services are mocked;
+ * Schema Registry is Confluent's in-memory mock (same scope as in src/test/resources/application.yml).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Testcontainers
 class OrderFlowIntegrationTest {
 
-    private static final String TOPIC = "order.exchange";
+    private static final String TOPIC = "orders.created";
+    private static final String SCHEMA_REGISTRY_URL = "mock://order-it";
     private static final String USER_ID = "it-user";
 
-    @Container
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
-    @Container
     static KafkaContainer kafka = new KafkaContainer("apache/kafka:3.8.0");
+
+    // Singleton containers: started once, removed by Testcontainers' Ryuk after the JVM exits.
+    // (With @Container they'd stop before the cached Spring context closes, leaving the
+    // Kafka producer hanging on shutdown.)
+    static {
+        postgres.start(); kafka.start();
+    }
 
     @DynamicPropertySource
     static void kafkaProperties(DynamicPropertyRegistry registry) {
@@ -99,9 +107,15 @@ class OrderFlowIntegrationTest {
         assertThat(orderRepository.count()).isEqualTo(1);
         assertThat(cartItemRepository.findByUserId(USER_ID)).isEmpty();
 
-        String event = pollOneMessage(TOPIC, Duration.ofSeconds(20));
-        assertThat(event).contains("\"userId\":\"" + USER_ID + "\"");
-        assertThat(event).containsPattern("\"totalAmount\":3060(\\.0+)?[,}]");
+        ConsumerRecord<String, OrderCreatedEvent> record = pollOneRecord(TOPIC, Duration.ofSeconds(20));
+        OrderCreatedEvent event = record.value();
+        assertThat(record.key()).isEqualTo(String.valueOf(event.getOrderId()));
+        assertThat(event.getUserId()).isEqualTo(USER_ID);
+        assertThat(event.getStatus()).isEqualTo(OrderEventStatus.CONFIRMED);
+        assertThat(event.getTotalAmount()).isEqualByComparingTo("3060.00");
+        assertThat(event.getItems()).hasSize(2);
+        assertThat(event.getItems().get(0).getSubTotal()).isEqualByComparingTo("3000.00");
+        assertThat(event.getEventId()).isNotBlank();
     }
 
     @Test
@@ -110,19 +124,21 @@ class OrderFlowIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    private static String pollOneMessage(String topic, Duration timeout) {
+    private static ConsumerRecord<String, OrderCreatedEvent> pollOneRecord(String topic, Duration timeout) {
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
                 ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
                 ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, KafkaAvroDeserializer.class,
+                KafkaAvroDeserializerConfig.SCHEMA_REGISTRY_URL_CONFIG, SCHEMA_REGISTRY_URL,
+                KafkaAvroDeserializerConfig.SPECIFIC_AVRO_READER_CONFIG, true);
+        try (KafkaConsumer<String, OrderCreatedEvent> consumer = new KafkaConsumer<>(props)) {
             consumer.subscribe(List.of(topic));
             Instant deadline = Instant.now().plus(timeout);
             while (Instant.now().isBefore(deadline)) {
-                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
-                    return record.value();
+                for (ConsumerRecord<String, OrderCreatedEvent> record : consumer.poll(Duration.ofMillis(500))) {
+                    return record;
                 }
             }
         }

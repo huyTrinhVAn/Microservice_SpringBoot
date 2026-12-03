@@ -1,21 +1,28 @@
 package com.ecommerce.order.services;
 
-import com.ecommerce.order.repositories.OrderRepository;
-import com.ecommerce.order.models.OrderStatus;
+import com.ecommerce.events.OrderCreatedEvent;
+import com.ecommerce.events.OrderEventItem;
+import com.ecommerce.events.OrderEventStatus;
 import com.ecommerce.order.dtos.OrderItemDTO;
 import com.ecommerce.order.dtos.OrderResponse;
 import com.ecommerce.order.models.CartItem;
 import com.ecommerce.order.models.Order;
 import com.ecommerce.order.models.OrderItem;
+import com.ecommerce.order.models.OrderStatus;
+import com.ecommerce.order.repositories.OrderRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
-import com.ecommerce.order.dtos.OrderCreatedEvent;
-import java.util.Map;
+
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
-import org.springframework.cloud.stream.function.StreamBridge;
+import java.util.UUID;
+
 @Service
 @RequiredArgsConstructor
 public class OrderService {
@@ -70,31 +77,41 @@ public class OrderService {
 
         // Clear the cart
         cartService.clearCart(userId);
-        // Publish order created event
-        OrderCreatedEvent event = new OrderCreatedEvent(
-                savedOrder.getId(),
-                savedOrder.getUserId(),
-                savedOrder.getStatus(),
-                mapToOrderItemDTOs(savedOrder.getItems()),
-                savedOrder.getTotalAmount(),
-                savedOrder.getCreatedAt()
-        );
-//        rabbitTemplate.convertAndSend(exchangeName,
-//                routingKey, event);
-        streamBridge.send("createOrder-out-0", event);
+        // Publish order created event (Avro, keyed by orderId so events of one order stay ordered)
+        streamBridge.send(ORDER_CREATED_BINDING, MessageBuilder
+                .withPayload(toEvent(savedOrder))
+                .setHeader(KafkaHeaders.KEY, String.valueOf(savedOrder.getId()))
+                .build());
 
         return Optional.of(mapToOrderResponse(savedOrder));
     }
-    private List<OrderItemDTO> mapToOrderItemDTOs(List<OrderItem> items) {
-        return items.stream()
-                .map(item -> new OrderItemDTO(
-                        item.getId(),
-                        item.getProductId(),
-                        item.getQuantity(),
-                        item.getPrice(),
-                        item.getPrice().multiply(new BigDecimal(item.getQuantity()))
-                )).collect(Collectors.toList());
+
+    static final String ORDER_CREATED_BINDING = "createOrder-out-0";
+
+    private OrderCreatedEvent toEvent(Order order) {
+        return OrderCreatedEvent.newBuilder()
+                .setEventId(UUID.randomUUID().toString())
+                .setOrderId(order.getId())
+                .setUserId(order.getUserId())
+                .setStatus(OrderEventStatus.valueOf(order.getStatus().name()))
+                .setItems(order.getItems().stream()
+                        .map(item -> OrderEventItem.newBuilder()
+                                .setProductId(item.getProductId())
+                                .setQuantity(item.getQuantity())
+                                .setPrice(money(item.getPrice()))
+                                .setSubTotal(money(item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()))))
+                                .build())
+                        .toList())
+                .setTotalAmount(money(order.getTotalAmount()))
+                .setCreatedAt(order.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant())
+                .build();
     }
+
+    /** Avro decimals have a fixed scale (2 in the schema); normalise before serialising. */
+    private static BigDecimal money(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
+    }
+
     private OrderResponse mapToOrderResponse(Order order) {
         return new OrderResponse(
                 order.getId(),

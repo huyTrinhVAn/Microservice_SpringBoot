@@ -1,5 +1,5 @@
 # Test config: self-contained, no config-server / Eureka needed.
-# Postgres + Kafka are provided by Testcontainers (see TestcontainersConfig).
+# Postgres + Kafka are provided by Testcontainers; Schema Registry is Confluent's in-memory mock.
 spring:
   application:
     name: order-service
@@ -9,8 +9,17 @@ spring:
     stream:
       bindings:
         createOrder-out-0:
-          destination: order.exchange
-          content-type: application/json
+          destination: orders.created
+          producer:
+            use-native-encoding: true
+      kafka:
+        bindings:
+          createOrder-out-0:
+            producer:
+              configuration:
+                key.serializer: org.apache.kafka.common.serialization.StringSerializer
+                value.serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+                schema.registry.url: mock://order-it
   jpa:
     hibernate:
       ddl-auto: create-drop

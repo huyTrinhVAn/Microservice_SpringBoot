@@ -1,6 +1,7 @@
 package com.ecommerce.order.services;
 
-import com.ecommerce.order.dtos.OrderCreatedEvent;
+import com.ecommerce.events.OrderCreatedEvent;
+import com.ecommerce.events.OrderEventStatus;
 import com.ecommerce.order.dtos.OrderResponse;
 import com.ecommerce.order.models.CartItem;
 import com.ecommerce.order.models.Order;
@@ -13,8 +14,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.Message;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,6 +62,7 @@ class OrderServiceTest {
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setId(99L);
+            o.setCreatedAt(LocalDateTime.now()); // set by @CreationTimestamp in real persistence
             return o;
         });
 
@@ -77,6 +82,7 @@ class OrderServiceTest {
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             o.setId(7L);
+            o.setCreatedAt(LocalDateTime.now()); // set by @CreationTimestamp in real persistence
             return o;
         });
 
@@ -90,13 +96,25 @@ class OrderServiceTest {
 
         verify(cartService).clearCart(USER_ID);
 
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(streamBridge).send(eq("createOrder-out-0"), event.capture());
-        OrderCreatedEvent published = (OrderCreatedEvent) event.getValue();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Message<OrderCreatedEvent>> message = ArgumentCaptor.forClass(Message.class);
+        verify(streamBridge).send(eq("createOrder-out-0"), message.capture());
+        assertThat(message.getValue().getHeaders().get(KafkaHeaders.KEY)).isEqualTo("7");
+
+        OrderCreatedEvent published = message.getValue().getPayload();
+        assertThat(published.getEventId()).isNotBlank();
         assertThat(published.getOrderId()).isEqualTo(7L);
         assertThat(published.getUserId()).isEqualTo(USER_ID);
+        assertThat(published.getStatus()).isEqualTo(OrderEventStatus.CONFIRMED);
         assertThat(published.getTotalAmount()).isEqualByComparingTo("3000.00");
-        assertThat(published.getItems()).hasSize(1);
+        // Avro decimal(…, 2) requires exactly scale 2
+        assertThat(published.getTotalAmount().scale()).isEqualTo(2);
+        assertThat(published.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.getProductId()).isEqualTo("1");
+            assertThat(item.getQuantity()).isEqualTo(2);
+            assertThat(item.getSubTotal()).isEqualByComparingTo("3000.00");
+        });
+        assertThat(published.getCreatedAt()).isNotNull();
     }
 
     private static CartItem cartItem(String productId, int quantity, String price) {
