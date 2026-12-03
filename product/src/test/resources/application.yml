@@ -1,0 +1,15 @@
+# Test config: self-contained, no config-server / Eureka needed (uses embedded H2).
+spring:
+  application:
+    name: product-service
+  cloud:
+    config:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+management:
+  tracing:
+    enabled: false
+app:
+  message: "Hello Product (test)"

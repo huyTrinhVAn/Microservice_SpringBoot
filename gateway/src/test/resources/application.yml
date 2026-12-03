@@ -1,0 +1,19 @@
+# Test config: self-contained, no config-server / Eureka / Keycloak needed.
+spring:
+  application:
+    name: gateway-service
+  cloud:
+    config:
+      enabled: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Decoder is created lazily; JWKS is only fetched when a token is validated.
+          jwk-set-uri: http://localhost:65535/realms/test/protocol/openid-connect/certs
+eureka:
+  client:
+    enabled: false
+management:
+  tracing:
+    enabled: false
