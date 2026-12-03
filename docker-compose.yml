@@ -88,6 +88,11 @@ services:
     networks:
       - backend
     restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
 
 
   zipkin:
@@ -111,11 +116,15 @@ services:
       - RABBITMQ_URL=${RABBITMQ_URL}
     volumes:
       - ./configserver/src/main/resources/config:/config
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: [ "CMD", "wget", "--spider", "http://localhost:8888/actuator/health" ]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 30s
 
   eureka:
     build: ./eureka
