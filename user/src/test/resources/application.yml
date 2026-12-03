@@ -1,0 +1,24 @@
+# Test config: self-contained, no config-server / Eureka / Keycloak / Mongo needed.
+spring:
+  application:
+    name: user-service
+  cloud:
+    config:
+      enabled: false
+  mongodb:
+    # Mongo client connects lazily; an unused port proves the context starts without a DB.
+    uri: mongodb://localhost:65534/ecom_user_test
+eureka:
+  client:
+    enabled: false
+management:
+  tracing:
+    enabled: false
+keycloak:
+  admin:
+    username: test
+    password: test
+    server-url: http://localhost:65535
+    realm: test
+    client-id: admin-cli
+    client-uid: 00000000-0000-0000-0000-000000000000

@@ -1,0 +1,27 @@
+# Test config: self-contained, no config-server / Eureka needed.
+# Postgres + Kafka are provided by Testcontainers (see TestcontainersConfig).
+spring:
+  application:
+    name: order-service
+  cloud:
+    config:
+      enabled: false
+    stream:
+      bindings:
+        createOrder-out-0:
+          destination: order.exchange
+          content-type: application/json
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+
+eureka:
+  client:
+    enabled: false
+
+app:
+  message: "Hello Order (test)"
+
+management:
+  tracing:
+    enabled: false
