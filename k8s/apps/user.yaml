@@ -21,6 +21,13 @@ metadata:
     app: user-service
 spec:
   replicas: 1
+  # Small dev cluster: replace pods one at a time instead of running old + new side by side
+  # (with the default surge, a full rollout doubles the number of JVMs starting at once).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: user-service
@@ -46,9 +53,10 @@ spec:
               value: "false"
             - name: SPRING_CONFIG_ADDITIONAL_LOCATION
               value: optional:file:/config/
-            # Size the heap from the container memory limit
+            # Size the heap from the container limit. TieredStopAtLevel=1 + SerialGC cut startup CPU a lot,
+            # which matters when ~10 JVMs share a laptop cluster (drop them for production workloads).
             - name: JAVA_TOOL_OPTIONS
-              value: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+              value: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
             - name: KEYCLOAK_SERVICE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -70,18 +78,21 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 60
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
               port: http
             periodSeconds: 10
-            failureThreshold: 3
+            failureThreshold: 6
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 5
             failureThreshold: 3
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           resources:
             requests:
               cpu: 100m
