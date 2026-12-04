@@ -17,3 +17,7 @@ eureka:
 management:
   tracing:
     enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true   # auto-enabled on Kubernetes; enabled here to test the probe endpoints

@@ -1,0 +1,36 @@
+# product-service — Spring config for the "k8s" profile (mounted from ConfigMap product-service-config).
+server:
+  port: 8081
+
+eureka:
+  client:
+    enabled: false
+
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/productdb
+    username: ${DB_USER}       # from Secret postgres-credentials
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+  cloud:
+    bus:
+      enabled: false           # config refresh over RabbitMQ is not used on Kubernetes
+
+app:
+  message: "Hello Product (k8s)"
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db   # don't receive traffic until the database is reachable
+  health:
+    rabbit:
+      enabled: false
+  tracing:
+    enabled: false

@@ -23,6 +23,15 @@ jobs:
           diff -u order/src/main/avro/OrderCreatedEvent.avsc notification/src/main/avro/OrderCreatedEvent.avsc \
             && echo "OrderCreatedEvent.avsc is identical in order and notification"
 
+  k8s-manifests:
+    name: k8s manifests render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # kubectl is preinstalled on ubuntu runners and bundles Kustomize.
+      - name: Render Kustomize
+        run: kubectl kustomize k8s > rendered.yaml && grep -c '^kind:' rendered.yaml
+
   test:
     name: test (${{ matrix.service }})
     runs-on: ubuntu-latest

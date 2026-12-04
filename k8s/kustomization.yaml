@@ -1,0 +1,69 @@
+# Deploy everything:   kubectl apply -k k8s
+# Render only:         kubectl kustomize k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: ecommerce
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: ecommerce
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  # infrastructure
+  - infra/postgres.yaml
+  - infra/mongo.yaml
+  - infra/kafka.yaml
+  - infra/schema-registry.yaml
+  - infra/keycloak.yaml
+  - infra/kafka-ui.yaml
+  # applications
+  - apps/gateway.yaml
+  - apps/product.yaml
+  - apps/user.yaml
+  - apps/order.yaml
+  - apps/notification.yaml
+
+# Spring config per service, loaded as application-k8s.yml.
+# Generated names get a content hash, so changing a file rolls the Deployment automatically.
+configMapGenerator:
+  - name: gateway-config
+    files: [application-k8s.yml=apps/config/gateway.yml]
+  - name: product-service-config
+    files: [application-k8s.yml=apps/config/product.yml]
+  - name: user-service-config
+    files: [application-k8s.yml=apps/config/user.yml]
+  - name: order-service-config
+    files: [application-k8s.yml=apps/config/order.yml]
+  - name: notification-service-config
+    files: [application-k8s.yml=apps/config/notification.yml]
+  - name: postgres-init
+    files: [infra/postgres-init.sql]
+  - name: keycloak-realm
+    files: [ecom-app-realm.json=infra/keycloak-realm.json]
+
+# LOCAL DEVELOPMENT CREDENTIALS ONLY.
+# In a real environment these come from a secret manager (e.g. External Secrets / Sealed Secrets),
+# never from Git.
+secretGenerator:
+  - name: postgres-credentials
+    literals: [username=embarkx, password=embarkx]
+  - name: keycloak-admin
+    literals: [username=admin, password=admin]
+  - name: keycloak-service-account
+    literals: [username=user, password=user]
+
+# Image tags in one place (e.g. CI can run: kustomize edit set image ecommerce/order-service=...:<sha>)
+images:
+  - name: ecommerce/gateway
+    newTag: dev
+  - name: ecommerce/product-service
+    newTag: dev
+  - name: ecommerce/user-service
+    newTag: dev
+  - name: ecommerce/order-service
+    newTag: dev
+  - name: ecommerce/notification-service
+    newTag: dev

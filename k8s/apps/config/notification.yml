@@ -1,0 +1,26 @@
+# notification-service — Spring config for the "k8s" profile (mounted from ConfigMap notification-service-config).
+server:
+  port: 8084
+
+spring:
+  cloud:
+    stream:
+      kafka:
+        binder:
+          brokers: kafka:9092
+        bindings:
+          orderCreated-in-0:
+            consumer:
+              configuration:
+                schema.registry.url: http://schema-registry:8081
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    rabbit:
+      enabled: false
+  tracing:
+    enabled: false
