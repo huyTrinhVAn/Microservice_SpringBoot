@@ -33,6 +33,8 @@ public class SecurityConfig {
 //                        .pathMatchers("/api/products/**").hasRole("PRODUCT")
 //                        .pathMatchers("/api/orders/**").hasRole("ORDER")
 //                        .pathMatchers("/api/users/**").hasRole("USER")
+                        // Health endpoints are public so Kubernetes liveness/readiness probes work without a token
+                        .pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(oauth2 ->
                         oauth2.jwt(jwt ->
