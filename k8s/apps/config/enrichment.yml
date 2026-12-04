@@ -1,0 +1,22 @@
+# enrichment-service — Spring config for the "k8s" profile (mounted from ConfigMap enrichment-service-config).
+server:
+  port: 8086
+
+spring:
+  kafka:
+    bootstrap-servers: kafka:9092
+    properties:
+      schema.registry.url: http://schema-registry:8081
+
+# Reference data is looked up through the Kubernetes Services
+clients:
+  product-service:
+    url: http://product-service:8081
+  user-service:
+    url: http://user-service:8082
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true

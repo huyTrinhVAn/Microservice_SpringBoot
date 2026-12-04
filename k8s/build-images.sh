@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the application images straight into minikube's Docker daemon (no registry needed).
-# Usage: ./k8s/build-images.sh [service...]     e.g. ./k8s/build-images.sh order notification
+# Usage: ./k8s/build-images.sh [service...]     e.g. ./k8s/build-images.sh enrichment notification
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,11 +13,12 @@ declare -A IMAGES=(
   [product]=ecommerce/product-service
   [user]=ecommerce/user-service
   [order]=ecommerce/order-service
+  [enrichment]=ecommerce/enrichment-service
   [notification]=ecommerce/notification-service
 )
 
 services=("$@")
-[ ${#services[@]} -eq 0 ] && services=(gateway product user order notification)
+[ ${#services[@]} -eq 0 ] && services=(gateway product user order enrichment notification)
 
 for svc in "${services[@]}"; do
   echo ">>> Building ${IMAGES[$svc]}:dev from ./$svc"

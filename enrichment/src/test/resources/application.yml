@@ -1,0 +1,36 @@
+# Test config: Kafka from Testcontainers (bootstrap servers set dynamically), in-memory mock Schema Registry,
+# product/user clients mocked, short back-off so retry tests are fast.
+spring:
+  application:
+    name: enrichment-service
+  kafka:
+    properties:
+      schema.registry.url: mock://enrichment-it
+    consumer:
+      group-id: order-enrichment
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
+        specific.avro.reader: true
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+
+enrichment:
+  topics:
+    input: orders.created
+    output: orders.enriched
+    dlt: orders.created.DLT
+  retry:
+    max-retries: 3
+    initial-interval: 100
+    multiplier: 2.0
+    max-interval: 1000
+
+clients:
+  product-service:
+    url: http://localhost:65535
+  user-service:
+    url: http://localhost:65535

@@ -9,7 +9,7 @@ spring:
         binder:
           brokers: kafka:9092
         bindings:
-          orderCreated-in-0:
+          orderEnriched-in-0:
             consumer:
               configuration:
                 schema.registry.url: http://schema-registry:8081

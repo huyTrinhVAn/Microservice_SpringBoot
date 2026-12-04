@@ -16,12 +16,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # order-service (producer) owns the schema; consumers keep an identical copy.
-      # Compatibility with released versions is checked by OrderCreatedEventSchemaCompatibilityTest.
+      # Each event schema is owned by its producer; consumers keep an identical copy.
+      # Compatibility with released versions is checked by the *SchemaCompatibilityTest in each producer.
       - name: Consumer copies match the producer schema
         run: |
-          diff -u order/src/main/avro/OrderCreatedEvent.avsc notification/src/main/avro/OrderCreatedEvent.avsc \
-            && echo "OrderCreatedEvent.avsc is identical in order and notification"
+          set -e
+          # OrderCreatedEvent: owned by order, consumed by enrichment
+          diff -u order/src/main/avro/OrderCreatedEvent.avsc enrichment/src/main/avro/OrderCreatedEvent.avsc
+          # OrderEnrichedEvent: owned by enrichment, consumed by notification
+          diff -u enrichment/src/main/avro/OrderEnrichedEvent.avsc notification/src/main/avro/OrderEnrichedEvent.avsc
+          echo "All consumer schema copies match their producer"
 
   k8s-manifests:
     name: k8s manifests render
@@ -39,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [ configserver, eureka, gateway, user, product, order, notification ]
+        service: [ configserver, eureka, gateway, user, product, order, enrichment, notification ]
     defaults:
       run:
         working-directory: ${{ matrix.service }}
@@ -91,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [ configserver, eureka, gateway, user, product, order, notification ]
+        service: [ configserver, eureka, gateway, user, product, order, enrichment, notification ]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

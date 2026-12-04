@@ -1,29 +1,37 @@
 package com.ecommerce.notification;
 
-import com.ecommerce.events.OrderCreatedEvent;
+import com.ecommerce.events.EnrichedOrderItem;
+import com.ecommerce.events.OrderEnrichedEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Service;
 
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
 public class OrderEventConsumer {
 
     /**
-     * Bound to topic 'orders.created' (binding orderCreated-in-0).
-     * Payload is deserialized from Avro by KafkaAvroDeserializer using the schema from Schema Registry.
+     * Downstream consumer of the enrichment pipeline: bound to topic 'orders.enriched' (binding orderEnriched-in-0).
+     * The event already carries customer and product details, so no extra lookups are needed to notify the customer.
      */
     @Bean
-    public Consumer<OrderCreatedEvent> orderCreated() {
+    public Consumer<OrderEnrichedEvent> orderEnriched() {
         return event -> {
-            log.info("Received order created event for order: {}", event.getOrderId());
-            log.info("Received order created event for user id: {}", event.getUserId());
-            log.info("Order {} total {} with {} item(s), status {}, eventId {}",
-                    event.getOrderId(), event.getTotalAmount(), event.getItems().size(),
-                    event.getStatus(), event.getEventId());
-            // TODO: send email / push notification
+            String lines = event.getItems().stream()
+                    .map(OrderEventConsumer::describe)
+                    .collect(Collectors.joining(", "));
+            log.info("Sending order confirmation to {} ({} {}): order {} [{}] total {}",
+                    event.getCustomer().getEmail(),
+                    event.getCustomer().getFirstName(), event.getCustomer().getLastName(),
+                    event.getOrderId(), lines, event.getTotalAmount());
+            // TODO: send the email / push notification
         };
+    }
+
+    private static String describe(EnrichedOrderItem item) {
+        return item.getQuantity() + " x " + item.getProductName();
     }
 }

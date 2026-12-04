@@ -1,0 +1,12 @@
+# Docker Compose: reach other containers by service name (no Eureka needed for this service)
+spring:
+  kafka:
+    bootstrap-servers: kafka:9092
+    properties:
+      schema.registry.url: http://schema-registry:8081
+
+clients:
+  product-service:
+    url: http://product-service:8081
+  user-service:
+    url: http://user-service:8082

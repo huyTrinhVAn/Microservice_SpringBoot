@@ -3,13 +3,13 @@ spring:
     name: notification
   cloud:
     function:
-      definition: orderCreated
+      definition: orderEnriched
     stream:
       function:
-        definition: orderCreated
+        definition: orderEnriched
       bindings:
-        orderCreated-in-0:
-          destination: orders.created
+        orderEnriched-in-0:
+          destination: orders.enriched
           group: notification-group
           consumer:
             use-native-decoding: true   # let KafkaAvroDeserializer do the deserialization
@@ -17,13 +17,13 @@ spring:
         binder:
           brokers: localhost:9092
         bindings:
-          orderCreated-in-0:
+          orderEnriched-in-0:
             consumer:
               configuration:
                 key.deserializer: org.apache.kafka.common.serialization.StringDeserializer
                 value.deserializer: io.confluent.kafka.serializers.KafkaAvroDeserializer
                 schema.registry.url: http://localhost:8085
-                specific.avro.reader: true   # deserialize into generated OrderCreatedEvent class
+                specific.avro.reader: true   # deserialize into generated OrderEnrichedEvent class
 server:
   port:
     8084
