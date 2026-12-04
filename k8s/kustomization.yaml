@@ -24,6 +24,7 @@ resources:
   - apps/product.yaml
   - apps/user.yaml
   - apps/order.yaml
+  - apps/enrichment.yaml
   - apps/notification.yaml
 
 # Spring config per service, loaded as application-k8s.yml.
@@ -37,6 +38,8 @@ configMapGenerator:
     files: [application-k8s.yml=apps/config/user.yml]
   - name: order-service-config
     files: [application-k8s.yml=apps/config/order.yml]
+  - name: enrichment-service-config
+    files: [application-k8s.yml=apps/config/enrichment.yml]
   - name: notification-service-config
     files: [application-k8s.yml=apps/config/notification.yml]
   - name: postgres-init
@@ -64,6 +67,8 @@ images:
   - name: ecommerce/user-service
     newTag: dev
   - name: ecommerce/order-service
+    newTag: dev
+  - name: ecommerce/enrichment-service
     newTag: dev
   - name: ecommerce/notification-service
     newTag: dev

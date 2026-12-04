@@ -2,208 +2,158 @@
 
 [![CI](https://github.com/huyTrinhVAn/Microservice_SpringBoot/actions/workflows/ci.yml/badge.svg)](https://github.com/huyTrinhVAn/Microservice_SpringBoot/actions/workflows/ci.yml)
 
-A small e-commerce backend split into independently deployable Spring Boot services.
-Users browse products, add them to a cart and place orders. Placing an order publishes an
-**Avro event to Kafka**, which the notification service consumes. Everything sits behind an API gateway
-secured with **Keycloak (OAuth2 / JWT)**.
+An e-commerce backend made of independently deployable Spring Boot services behind an API gateway secured with
+**Keycloak (OAuth2/JWT)**. Placing an order starts an **event pipeline on Kafka with Avro**. The order event is
+ingested, enriched with customer and product data, and distributed to downstream consumers. It has retries and a
+**dead-letter topic**.
 
-It runs two ways:
-- **Docker Compose:** the classic Spring Cloud setup, with Eureka for discovery and Config Server for configuration.
-- **Kubernetes:** Kubernetes-native. Services, DNS, ConfigMaps, Secrets and probes replace Eureka and
-  Config Server. See [k8s/README.md](k8s/README.md).
+Runs with **Docker Compose** (Spring Cloud: Eureka + Config Server) or on **Kubernetes** (Kubernetes-native:
+Services, ConfigMaps, Secrets and probes replace Eureka and Config Server, see [k8s/README.md](k8s/README.md)).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    client([Client]) -->|JWT| gw[API Gateway<br/>Spring Cloud Gateway]
+    client([Client]) -->|JWT| gw[API Gateway]
     kc[(Keycloak)] -. validates token .- gw
 
     gw --> product[product-service]
     gw --> user[user-service]
     gw --> order[order-service]
 
-    order -->|REST, load-balanced| product
-    order -->|REST, load-balanced| user
-    user -->|Admin API: create users| kc
+    order -->|REST| product
+    order -->|REST| user
+    user -->|Admin API| kc
 
     product --> pg[(PostgreSQL)]
     order --> pg
     user --> mongo[(MongoDB)]
 
-    order -->|OrderCreatedEvent<br/>Avro| kafka{{Kafka<br/>topic: orders.created}}
-    kafka --> notif[notification-service]
-    sr[(Schema Registry)] -. schemas .- kafka
-
-    subgraph platform [Platform services: Docker Compose only]
-        eureka[Eureka<br/>service discovery]
-        config[Config Server<br/>centralised config]
-        rabbit[RabbitMQ<br/>Spring Cloud Bus]
-    end
+    order -->|OrderCreatedEvent| created{{orders.created}}
+    created --> enrich[enrichment-service]
+    enrich -->|lookup| product
+    enrich -->|lookup| user
+    enrich -->|OrderEnrichedEvent| enriched{{orders.enriched}}
+    enrich -. failed .-> dlt{{orders.created.DLT}}
+    enriched --> notif[notification-service]
+    sr[(Schema Registry)] -. Avro schemas .- created
 ```
-
-On Kubernetes the "platform services" box is replaced by Kubernetes itself: `Service` + DNS for discovery,
-`ConfigMap` / `Secret` for configuration.
 
 | Service | Port | Responsibility | Storage |
 |---|---|---|---|
-| **gateway** | 8080 | Single entry point, JWT validation, routing via Eureka, circuit breaker | – |
-| **product-service** | 8081 | Product catalogue CRUD and search | PostgreSQL (`productdb`) |
-| **user-service** | 8082 | User profiles, creates matching users in Keycloak | MongoDB |
-| **order-service** | 8083 | Cart, order placement, publishes `OrderCreatedEvent` | PostgreSQL (`orderdb`) |
-| **notification-service** | 8084 | Consumes order events from Kafka | – |
-| **config-server** | 8888 | Serves each service's config (`configserver/src/main/resources/config`). Docker Compose only | – |
-| **eureka** | 8761 | Service registry for client-side load balancing. Docker Compose only | – |
+| gateway | 8080 | Entry point, JWT validation, routing, circuit breaker | – |
+| product-service | 8081 | Product catalogue | PostgreSQL |
+| user-service | 8082 | User profiles, creates users in Keycloak | MongoDB |
+| order-service | 8083 | Cart and orders, publishes `OrderCreatedEvent` | PostgreSQL |
+| enrichment-service | 8086 | Enriches order events, retries, dead-letter topic | – |
+| notification-service | 8084 | Consumes `OrderEnrichedEvent`, sends the confirmation | – |
+| eureka / config-server | 8761 / 8888 | Discovery and config. **Docker Compose only** | – |
 
 ## Tech stack
 
-| Area | Technologies |
+**Java 21, Spring Boot 4, Spring Cloud 2025** · Spring Cloud Gateway, Resilience4j · **Kafka, Spring Kafka,
+Spring Cloud Stream, Avro + Confluent Schema Registry** · Keycloak (OAuth2/JWT) · PostgreSQL (JPA), MongoDB ·
+JUnit 5, Mockito, **Testcontainers** · Docker, **Kubernetes (Kustomize)**, GitHub Actions · Actuator, Micrometer, Zipkin, Kafka UI
+
+## Event pipeline: ingest → enrich → distribute
+
+```
+order-service ──OrderCreatedEvent──► [orders.created] ──► enrichment-service ──OrderEnrichedEvent──► [orders.enriched] ──► notification-service
+                                                              │ + customer (user-service)
+                                                              │ + product name/category (product-service)
+                                                              └── failures ──► [orders.created.DLT]
+```
+
+Error handling in [`enrichment-service`](enrichment/src/main/java/com/ecommerce/enrichment/kafka/KafkaErrorHandlingConfig.java)
+uses Spring Kafka's `DefaultErrorHandler` and `DeadLetterPublishingRecoverer`:
+
+| Failure | Handling |
 |---|---|
-| Language / framework | Java 21, Spring Boot 4, Spring Cloud 2025 |
-| Microservice patterns | Spring Cloud Gateway (WebFlux), Netflix Eureka, Spring Cloud Config, Spring Cloud LoadBalancer, Resilience4j circuit breaker, Spring Cloud Bus (RabbitMQ) |
-| Messaging | Apache Kafka, Spring Cloud Stream, **Apache Avro + Confluent Schema Registry** |
-| Security | Keycloak 26, OAuth2 Resource Server, JWT |
-| Data | PostgreSQL 14 (Spring Data JPA / Hibernate), MongoDB (Spring Data MongoDB) |
-| Observability | Spring Boot Actuator, Micrometer (Prometheus endpoint), Micrometer Tracing (Brave) → Zipkin, Kafka UI |
-| Testing | JUnit 5, Mockito, AssertJ, Spring Boot Test / MockMvc, **Testcontainers** (PostgreSQL, Kafka) |
-| Delivery | Docker (multi-stage builds), Docker Compose, **Kubernetes** (minikube, Kustomize, StatefulSets, ConfigMaps/Secrets, probes), GitHub Actions |
+| Transient: service down, HTTP 5xx, timeout | Retry with back-off (1s, 2s, 4s), then DLT |
+| Permanent: product or user not found (4xx) | DLT immediately, no retries |
+| Poison pill: bytes that aren't valid Avro | DLT with the original bytes, consumer keeps going |
+| Schema Registry unavailable | Long back-off (~5 min) instead of DLT, because the record is valid |
 
-## Event-driven flow: Kafka + Avro
+The last row comes from a real incident on Kubernetes. Spring Kafka treats every deserialization error as a poison pill,
+so valid orders were dead-lettered while Schema Registry restarted.
+[`FailureClassifier`](enrichment/src/main/java/com/ecommerce/enrichment/kafka/FailureClassifier.java) now checks the
+root cause and retries those orders.
 
-When an order is placed, `order-service` publishes an `OrderCreatedEvent` to the `orders.created` topic:
-
-- **Schema-first.** The contract lives in [`OrderCreatedEvent.avsc`](order/src/main/avro/OrderCreatedEvent.avsc).
-  Java classes are generated at build time in both the producer (order) and the consumer (notification),
-  so they can't drift apart silently.
-- **Schema Registry.** `KafkaAvroSerializer` registers the schema and sends only a 4-byte schema id with each message.
-  The consumer looks the schema up and deserializes into the generated class.
-- **Safe evolution.** [`OrderCreatedEventSchemaCompatibilityTest`](order/src/test/java/com/ecommerce/order/events/OrderCreatedEventSchemaCompatibilityTest.java)
-  fails the build if the schema stops being **FULL_TRANSITIVE compatible** with every released version
-  in `avro-history/`. That means new consumers can read old events and old consumers can read new ones,
-  so services can be deployed in any order.
-- **Ordering and idempotency.** Messages are keyed by `orderId`, so all events of one order go to the same
-  partition and stay in order. Each event also carries a unique `eventId` so consumers can de-duplicate.
+**Avro contracts:**
+- Each event schema (`.avsc`) is owned by its producer. Consumers keep an identical copy, which CI checks.
+  Java classes are generated at build time.
+- A compatibility test fails the build unless the schema stays **FULL_TRANSITIVE** compatible with every released
+  version, so producers and consumers can be deployed in any order.
+- Events are keyed by `orderId`, so all events of one order stay in order. Each event carries an `eventId` so
+  consumers can de-duplicate.
 
 ## Getting started
 
-You can run the stack with **Docker Compose** (below) or on **Kubernetes** ([k8s/README.md](k8s/README.md)).
-
-### Option A: Docker Compose
-
-**Prerequisites:** Docker Desktop (≈ 8 GB RAM for the full stack). To run tests outside Docker you also need JDK 21.
+**Docker Compose** (≈ 8 GB RAM for Docker):
 
 ```bash
-# 1. Configure environment (local defaults, no secrets)
 cp .env.example .env
-
-# 2. Build and start everything (first build takes a few minutes)
 docker compose up -d --build
-
-# 3. One-off: create the Keycloak realm, client, roles and service account
-docker exec -i keycloak bash < keycloak/setup-realm.sh
+docker exec -i keycloak bash < keycloak/setup-realm.sh    # one-off: Keycloak realm
 ```
 
-### Option B: Kubernetes (minikube)
+**Kubernetes (minikube):**
 
 ```bash
 minikube start -p ecommerce --driver=docker --memory=6144 --cpus=6
-./k8s/build-images.sh            # build app images inside minikube
-kubectl apply -k k8s             # deploy infrastructure + services (namespace "ecommerce")
-./k8s/port-forward.sh            # gateway :8080, Keycloak :8443, Kafka UI :8090
+./k8s/build-images.sh && kubectl apply -k k8s    # realm is imported automatically
+./k8s/port-forward.sh                            # gateway :8080, Keycloak :8443, Kafka UI :8090
 ```
 
-The Keycloak realm is imported automatically, so the setup script is not needed.
-Details and design notes: [k8s/README.md](k8s/README.md).
-
-### Try the API
-
-The calls below work the same for both options. All `/api/**` calls go through the gateway and need a token:
+**Try it** (same for both):
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8443/realms/ecom-app/protocol/openid-connect/token \
   -d client_id=oauth2-pkce -d grant_type=password -d username=user -d password=user | jq -r .access_token)
+H="Authorization: Bearer $TOKEN"
 
-# Create a product
-curl -X POST http://localhost:8080/api/products -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"name":"Laptop","description":"Dell XPS","price":1500,"stockQuantity":10,"category":"Electronics","imageUrl":"x"}'
-
-# Create a user (also created in Keycloak); note the returned id
-curl -X POST http://localhost:8080/api/users -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+curl -X POST localhost:8080/api/products -H "$H" -H "Content-Type: application/json" \
+  -d '{"name":"Laptop","price":1500,"stockQuantity":10,"category":"Electronics"}'
+curl -X POST localhost:8080/api/users -H "$H" -H "Content-Type: application/json" \
   -d '{"username":"alice","firstName":"Alice","lastName":"Nguyen","password":"secret","email":"alice@example.com"}'
-curl http://localhost:8080/api/users -H "Authorization: Bearer $TOKEN"
+curl localhost:8080/api/users -H "$H"                                    # copy alice's id
 
-# Add to cart and place an order (X-User-ID = id of the user above)
-curl -X POST http://localhost:8080/api/cart -H "Authorization: Bearer $TOKEN" -H "X-User-ID: <userId>" \
-  -H "Content-Type: application/json" -d '{"productId":"1","quantity":2}'
-curl -X POST http://localhost:8080/api/orders -H "Authorization: Bearer $TOKEN" -H "X-User-ID: <userId>"
-
-# See the event being consumed
-docker logs notification-service | grep "Received order"
+curl -X POST localhost:8080/api/cart -H "$H" -H "X-User-ID: <id>" -H "Content-Type: application/json" \
+  -d '{"productId":"1","quantity":2}'
+curl -X POST localhost:8080/api/orders -H "$H" -H "X-User-ID: <id>"
+# → notification logs: "Sending order confirmation to alice@example.com (Alice Nguyen): order 1 [2 x Laptop] total 3000.00"
 ```
 
-| Endpoint | Methods |
-|---|---|
-| `/api/products` | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `DELETE /{id}`, `GET /search?keyword=` |
-| `/api/users` | `GET`, `POST`, `GET /{id}`, `PUT /{id}` |
-| `/api/cart` | `GET`, `POST`, `DELETE /items/{productId}` |
-| `/api/orders` | `POST` |
-
-### Dashboards
-
-For Docker Compose. On Kubernetes only Keycloak and Kafka UI are exposed, via `./k8s/port-forward.sh`.
-
-| Tool | URL | Login |
-|---|---|---|
-| Eureka | http://localhost:8761 | – |
-| Keycloak admin | http://localhost:8443 | admin / admin |
-| Kafka UI (topics, Avro messages, schemas) | http://localhost:8090 | – |
-| Schema Registry API | http://localhost:8085/subjects | – |
-| Zipkin | http://localhost:9411 | – |
-| RabbitMQ | http://localhost:15672 | guest / guest |
-| pgAdmin | http://localhost:5050 | – |
+Kafka UI (http://localhost:8090) shows topics, Avro messages, schemas and the DLT. Keycloak admin is at
+http://localhost:8443 (admin/admin). With Compose there are also Eureka (:8761), Zipkin (:9411) and pgAdmin (:5050).
 
 ## Testing and CI
 
-Every service's tests run **without the rest of the stack**. Config Server and Eureka are disabled in tests,
-and real PostgreSQL and Kafka are started on demand with Testcontainers (Docker required).
+Tests run **without the rest of the stack**. Real Kafka and PostgreSQL start on demand with Testcontainers.
 
-```bash
-cd order && ./mvnw verify       # unit + integration + schema compatibility tests
-```
+- **Unit:** pricing and order totals, enrichment, failure classification.
+- **Integration (real Kafka):** order HTTP → DB → Kafka, and the enrichment pipeline: happy path,
+  retry → success, retries exhausted → DLT, not found → DLT, poison pill → DLT.
+- **Contract:** Avro schema compatibility against released versions.
 
-- **Unit tests** (Mockito): cart pricing, order totals, stock and user validation, event contents.
-- **Integration tests** (Testcontainers): HTTP → PostgreSQL → Kafka (Avro) for order-service,
-  and Kafka → consumer for notification-service.
-- **Contract test:** Avro schema compatibility against all released versions.
-
-[GitHub Actions](.github/workflows/ci.yml) runs on every pull request and push to `main`:
-1. Checks that consumer copies of the Avro schema match the producer's.
-2. Renders the Kubernetes manifests (`kubectl kustomize k8s`) to catch broken YAML.
-3. Builds and tests every service in parallel.
-4. Builds every Docker image.
+[GitHub Actions](.github/workflows/ci.yml) checks schema copies, renders the k8s manifests, then tests and
+builds a Docker image for every service in parallel.
 
 ## Project structure
 
 ```
-├── configserver/        Spring Cloud Config Server (+ per-service config files)
-├── eureka/              Service registry
-├── gateway/             API gateway, security, routing
-├── product/             product-service
-├── user/                user-service
-├── order/               order-service (Avro schema owner)
-├── notification/        notification-service (Avro consumer)
-├── keycloak/            Realm bootstrap script (Docker Compose)
-├── k8s/                 Kubernetes manifests (Kustomize) + scripts, see k8s/README.md
-├── ecom-application/    Earlier monolithic version + observability experiments (not part of the stack)
-├── docker-compose.yml   Full local environment
-└── .github/workflows/   CI pipeline
+gateway/ product/ user/ order/      core services
+enrichment/ notification/           event pipeline
+configserver/ eureka/ keycloak/     Docker Compose platform
+k8s/                                Kubernetes manifests (Kustomize), see k8s/README.md
+ecom-application/                   earlier monolith (not part of the stack)
 ```
 
 ## Roadmap
 
-- [x] **Kubernetes:** Kubernetes-native deployment (Kustomize, minikube), probes, ConfigMaps and Secrets
-- [ ] Kubernetes: deploy to a kind cluster in CI and run a smoke test; push images to GHCR
-- [ ] Kubernetes: Ingress / Gateway API instead of port-forward, HorizontalPodAutoscaler
-- [ ] Kafka error handling: retries and a dead-letter topic
-- [ ] Database migrations with Flyway instead of `ddl-auto`
-- [ ] Prometheus + Grafana dashboards wired into the main stack
+- [x] Kafka + Avro + Schema Registry, schema compatibility tests
+- [x] Enrichment pipeline with retries and dead-letter topic
+- [x] Kubernetes-native deployment
+- [ ] Observability: Prometheus + Grafana (consumer lag, DLT rate, retries) + Loki for logs
+- [ ] DLT replay tool
+- [ ] Kubernetes in CI (kind smoke test), images on GHCR

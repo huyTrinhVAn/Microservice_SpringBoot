@@ -57,16 +57,20 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 60
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           readinessProbe:
             httpGet:
               path: /subjects
               port: http
             periodSeconds: 5
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           livenessProbe:
             httpGet:
               path: /subjects
               port: http
             periodSeconds: 15
+            failureThreshold: 6
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           resources:
             requests:
               cpu: 50m

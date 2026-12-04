@@ -46,9 +46,11 @@ spec:
               port: mongo
             periodSeconds: 5
             failureThreshold: 60
+          # tcpSocket, not "mongosh --eval ping": mongosh is a Node.js app; on a busy node each run outlived its
+          # timeout, the kubelet gave up on it but the process kept running, and dozens piled up and starved the CPU.
           readinessProbe:
-            exec:
-              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            tcpSocket:
+              port: mongo
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:

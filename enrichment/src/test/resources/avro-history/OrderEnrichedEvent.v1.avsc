@@ -1,0 +1,82 @@
+{
+  "type": "record",
+  "name": "OrderEnrichedEvent",
+  "namespace": "com.ecommerce.events",
+  "doc": "Published by enrichment-service on topic 'orders.enriched': an OrderCreatedEvent enriched with customer and product details. Keyed by orderId. Changes must stay FULL compatible (see OrderEnrichedEventSchemaCompatibilityTest).",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string",
+      "doc": "Unique id of this event (UUID)."
+    },
+    {
+      "name": "sourceEventId",
+      "type": "string",
+      "doc": "eventId of the OrderCreatedEvent this was derived from (traceability / de-duplication)."
+    },
+    {
+      "name": "orderId",
+      "type": "long"
+    },
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "OrderEnrichedStatus",
+        "symbols": ["UNKNOWN", "PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "customer",
+      "type": {
+        "type": "record",
+        "name": "Customer",
+        "fields": [
+          { "name": "userId", "type": "string" },
+          { "name": "firstName", "type": ["null", "string"], "default": null },
+          { "name": "lastName", "type": ["null", "string"], "default": null },
+          { "name": "email", "type": ["null", "string"], "default": null }
+        ]
+      }
+    },
+    {
+      "name": "items",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "EnrichedOrderItem",
+          "fields": [
+            { "name": "productId", "type": "string" },
+            { "name": "productName", "type": "string" },
+            { "name": "category", "type": ["null", "string"], "default": null },
+            { "name": "quantity", "type": "int" },
+            {
+              "name": "price",
+              "type": { "type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2 }
+            },
+            {
+              "name": "subTotal",
+              "type": { "type": "bytes", "logicalType": "decimal", "precision": 14, "scale": 2 }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "totalAmount",
+      "type": { "type": "bytes", "logicalType": "decimal", "precision": 14, "scale": 2 }
+    },
+    {
+      "name": "createdAt",
+      "type": { "type": "long", "logicalType": "timestamp-millis" },
+      "doc": "When the order was placed."
+    },
+    {
+      "name": "enrichedAt",
+      "type": { "type": "long", "logicalType": "timestamp-millis" },
+      "doc": "When enrichment-service produced this event."
+    }
+  ]
+}

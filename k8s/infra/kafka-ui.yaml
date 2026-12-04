@@ -51,6 +51,7 @@ spec:
               port: http
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           resources:
             requests:
               cpu: 50m

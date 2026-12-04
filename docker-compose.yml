@@ -262,6 +262,20 @@ services:
         condition: service_healthy
     networks:
       - backend
+  enrichment-service:
+    build: ./enrichment
+    container_name: enrichment-service
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    depends_on:
+      - kafka
+      - schema-registry
+      - product-service
+      - user-service
+    networks:
+      - backend
+    restart: on-failure
+
   notification-service:
     build: ./notification
     container_name: notification-service
