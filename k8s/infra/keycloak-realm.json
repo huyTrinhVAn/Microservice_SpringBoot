@@ -1,0 +1,45 @@
+{
+  "realm": "ecom-app",
+  "enabled": true,
+  "clients": [
+    {
+      "id": "badb78e2-a572-470d-82a3-89ab440aa8a7",
+      "clientId": "oauth2-pkce",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["*"],
+      "webOrigins": ["*"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "roles": {
+    "client": {
+      "oauth2-pkce": [
+        { "name": "USER" },
+        { "name": "PRODUCT" },
+        { "name": "ORDER" }
+      ]
+    }
+  },
+  "users": [
+    {
+      "username": "user",
+      "enabled": true,
+      "email": "user@example.com",
+      "emailVerified": true,
+      "firstName": "Service",
+      "lastName": "Account",
+      "credentials": [
+        { "type": "password", "value": "user", "temporary": false }
+      ],
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "view-clients"],
+        "oauth2-pkce": ["USER", "PRODUCT", "ORDER"]
+      }
+    }
+  ]
+}

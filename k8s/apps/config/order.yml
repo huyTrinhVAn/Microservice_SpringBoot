@@ -1,0 +1,71 @@
+# order-service — Spring config for the "k8s" profile (mounted from ConfigMap order-service-config).
+server:
+  port: 8083
+
+eureka:
+  client:
+    enabled: false
+
+# Call other services through their Kubernetes Service; the Service load-balances across ready pods.
+clients:
+  load-balanced: false
+  product-service:
+    url: http://product-service:8081
+  user-service:
+    url: http://user-service:8082
+
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/orderdb
+    username: ${DB_USER}       # from Secret postgres-credentials
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+  cloud:
+    stream:
+      bindings:
+        createOrder-out-0:
+          destination: orders.created
+          producer:
+            use-native-encoding: true
+      kafka:
+        binder:
+          brokers: kafka:9092
+        bindings:
+          createOrder-out-0:
+            producer:
+              configuration:
+                key.serializer: org.apache.kafka.common.serialization.StringSerializer
+                value.serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+                schema.registry.url: http://schema-registry:8081
+
+app:
+  message: "Hello Order (k8s)"
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      productService:
+        registerHealthIndicator: true
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        permittedNumberOfCallsInHalfOpenState: 3
+        waitDurationInOpenState: 10s
+        failureRateThreshold: 50
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        slidingWindowType: count_based
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    rabbit:
+      enabled: false
+  tracing:
+    enabled: false

@@ -1,0 +1,49 @@
+# gateway — Spring config for the "k8s" profile (mounted from ConfigMap gateway-config).
+server:
+  port: 8080
+
+eureka:
+  client:
+    enabled: false   # Kubernetes Services + DNS replace Eureka
+
+gateway:
+  routes:
+    product-uri: http://product-service:8081
+    user-uri: http://user-service:8082
+    order-uri: http://order-service:8083
+    eureka-uri: ""   # no Eureka dashboard on Kubernetes
+
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # "iss" of tokens issued to clients reaching Keycloak via http://localhost:8443
+          issuer-uri: http://localhost:8443/realms/ecom-app
+          # Keys are fetched in-cluster
+          jwk-set-uri: http://keycloak:8080/realms/ecom-app/protocol/openid-connect/certs
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      ecomBreaker:
+        registerHealthIndicator: true
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        permittedNumberOfCallsInHalfOpenState: 3
+        waitDurationInOpenState: 10s
+        failureRateThreshold: 50
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        slidingWindowType: count_based
+  timelimiter:
+    instances:
+      ecomBreaker:
+        timeoutDuration: 5s   # default 1s trips the breaker on a cold pod's first request
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    enabled: false   # no Zipkin in the cluster (yet)

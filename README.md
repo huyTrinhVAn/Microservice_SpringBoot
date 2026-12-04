@@ -5,7 +5,12 @@
 A small e-commerce backend split into independently deployable Spring Boot services.
 Users browse products, add them to a cart and place orders. Placing an order publishes an
 **Avro event to Kafka**, which the notification service consumes. Everything sits behind an API gateway
-secured with **Keycloak (OAuth2 / JWT)**, and the full stack runs locally with one `docker compose up`.
+secured with **Keycloak (OAuth2 / JWT)**.
+
+It runs two ways:
+- **Docker Compose:** the classic Spring Cloud setup, with Eureka for discovery and Config Server for configuration.
+- **Kubernetes:** Kubernetes-native. Services, DNS, ConfigMaps, Secrets and probes replace Eureka and
+  Config Server. See [k8s/README.md](k8s/README.md).
 
 ## Architecture
 
@@ -30,12 +35,15 @@ flowchart LR
     kafka --> notif[notification-service]
     sr[(Schema Registry)] -. schemas .- kafka
 
-    subgraph platform [Platform services]
+    subgraph platform [Platform services: Docker Compose only]
         eureka[Eureka<br/>service discovery]
         config[Config Server<br/>centralised config]
         rabbit[RabbitMQ<br/>Spring Cloud Bus]
     end
 ```
+
+On Kubernetes the "platform services" box is replaced by Kubernetes itself: `Service` + DNS for discovery,
+`ConfigMap` / `Secret` for configuration.
 
 | Service | Port | Responsibility | Storage |
 |---|---|---|---|
@@ -44,8 +52,8 @@ flowchart LR
 | **user-service** | 8082 | User profiles, creates matching users in Keycloak | MongoDB |
 | **order-service** | 8083 | Cart, order placement, publishes `OrderCreatedEvent` | PostgreSQL (`orderdb`) |
 | **notification-service** | 8084 | Consumes order events from Kafka | – |
-| **config-server** | 8888 | Serves each service's config (`configserver/src/main/resources/config`) | – |
-| **eureka** | 8761 | Service registry for client-side load balancing | – |
+| **config-server** | 8888 | Serves each service's config (`configserver/src/main/resources/config`). Docker Compose only | – |
+| **eureka** | 8761 | Service registry for client-side load balancing. Docker Compose only | – |
 
 ## Tech stack
 
@@ -58,7 +66,7 @@ flowchart LR
 | Data | PostgreSQL 14 (Spring Data JPA / Hibernate), MongoDB (Spring Data MongoDB) |
 | Observability | Spring Boot Actuator, Micrometer (Prometheus endpoint), Micrometer Tracing (Brave) → Zipkin, Kafka UI |
 | Testing | JUnit 5, Mockito, AssertJ, Spring Boot Test / MockMvc, **Testcontainers** (PostgreSQL, Kafka) |
-| Delivery | Docker (multi-stage builds), Docker Compose, GitHub Actions |
+| Delivery | Docker (multi-stage builds), Docker Compose, **Kubernetes** (minikube, Kustomize, StatefulSets, ConfigMaps/Secrets, probes), GitHub Actions |
 
 ## Event-driven flow: Kafka + Avro
 
@@ -78,6 +86,10 @@ When an order is placed, `order-service` publishes an `OrderCreatedEvent` to the
 
 ## Getting started
 
+You can run the stack with **Docker Compose** (below) or on **Kubernetes** ([k8s/README.md](k8s/README.md)).
+
+### Option A: Docker Compose
+
 **Prerequisites:** Docker Desktop (≈ 8 GB RAM for the full stack). To run tests outside Docker you also need JDK 21.
 
 ```bash
@@ -91,9 +103,21 @@ docker compose up -d --build
 docker exec -i keycloak bash < keycloak/setup-realm.sh
 ```
 
+### Option B: Kubernetes (minikube)
+
+```bash
+minikube start -p ecommerce --driver=docker --memory=6144 --cpus=6
+./k8s/build-images.sh            # build app images inside minikube
+kubectl apply -k k8s             # deploy infrastructure + services (namespace "ecommerce")
+./k8s/port-forward.sh            # gateway :8080, Keycloak :8443, Kafka UI :8090
+```
+
+The Keycloak realm is imported automatically, so the setup script is not needed.
+Details and design notes: [k8s/README.md](k8s/README.md).
+
 ### Try the API
 
-All `/api/**` calls go through the gateway and need a token:
+The calls below work the same for both options. All `/api/**` calls go through the gateway and need a token:
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8443/realms/ecom-app/protocol/openid-connect/token \
@@ -126,6 +150,8 @@ docker logs notification-service | grep "Received order"
 
 ### Dashboards
 
+For Docker Compose. On Kubernetes only Keycloak and Kafka UI are exposed, via `./k8s/port-forward.sh`.
+
 | Tool | URL | Login |
 |---|---|---|
 | Eureka | http://localhost:8761 | – |
@@ -152,8 +178,9 @@ cd order && ./mvnw verify       # unit + integration + schema compatibility test
 
 [GitHub Actions](.github/workflows/ci.yml) runs on every pull request and push to `main`:
 1. Checks that consumer copies of the Avro schema match the producer's.
-2. Builds and tests every service in parallel.
-3. Builds every Docker image.
+2. Renders the Kubernetes manifests (`kubectl kustomize k8s`) to catch broken YAML.
+3. Builds and tests every service in parallel.
+4. Builds every Docker image.
 
 ## Project structure
 
@@ -165,7 +192,8 @@ cd order && ./mvnw verify       # unit + integration + schema compatibility test
 ├── user/                user-service
 ├── order/               order-service (Avro schema owner)
 ├── notification/        notification-service (Avro consumer)
-├── keycloak/            Realm bootstrap script
+├── keycloak/            Realm bootstrap script (Docker Compose)
+├── k8s/                 Kubernetes manifests (Kustomize) + scripts, see k8s/README.md
 ├── ecom-application/    Earlier monolithic version + observability experiments (not part of the stack)
 ├── docker-compose.yml   Full local environment
 └── .github/workflows/   CI pipeline
@@ -173,7 +201,9 @@ cd order && ./mvnw verify       # unit + integration + schema compatibility test
 
 ## Roadmap
 
-- [ ] **Kubernetes:** manifests / Helm chart, run on a local cluster (kind), probes, ConfigMaps and Secrets
+- [x] **Kubernetes:** Kubernetes-native deployment (Kustomize, minikube), probes, ConfigMaps and Secrets
+- [ ] Kubernetes: deploy to a kind cluster in CI and run a smoke test; push images to GHCR
+- [ ] Kubernetes: Ingress / Gateway API instead of port-forward, HorizontalPodAutoscaler
 - [ ] Kafka error handling: retries and a dead-letter topic
 - [ ] Database migrations with Flyway instead of `ddl-auto`
 - [ ] Prometheus + Grafana dashboards wired into the main stack

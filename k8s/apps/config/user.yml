@@ -1,0 +1,39 @@
+# user-service — Spring config for the "k8s" profile (mounted from ConfigMap user-service-config).
+server:
+  port: 8082
+
+eureka:
+  client:
+    enabled: false
+
+spring:
+  mongodb:
+    uri: mongodb://mongo:27017/ecom_user
+    database: ecom_user
+  cloud:
+    bus:
+      enabled: false
+
+# Service account used to create users through the Keycloak Admin API
+keycloak:
+  admin:
+    username: ${KEYCLOAK_SERVICE_USERNAME}   # from Secret keycloak-service-account
+    password: ${KEYCLOAK_SERVICE_PASSWORD}
+    server-url: http://keycloak:8080
+    realm: ecom-app
+    client-id: admin-cli
+    client-uid: badb78e2-a572-470d-82a3-89ab440aa8a7   # id of client oauth2-pkce (k8s/infra/keycloak-realm.json)
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,mongo
+  health:
+    rabbit:
+      enabled: false
+  tracing:
+    enabled: false
