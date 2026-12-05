@@ -16,6 +16,14 @@ clients:
     url: http://user-service:8082
 
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # histogram buckets -> p95 latency in Grafana
   endpoint:
     health:
       probes:

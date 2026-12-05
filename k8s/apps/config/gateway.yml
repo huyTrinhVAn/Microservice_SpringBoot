@@ -41,6 +41,16 @@ resilience4j:
         timeoutDuration: 5s   # default 1s trips the breaker on a cold pod's first request
 
 management:
+  server:
+    port: 9091   # actuator on a separate port, not exposed through the gateway Service
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # histogram buckets -> p95 latency in Grafana
   endpoint:
     health:
       probes:

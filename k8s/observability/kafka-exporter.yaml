@@ -1,0 +1,41 @@
+# Kafka consumer-group lag and topic offsets as Prometheus metrics
+# (kafka_consumergroup_lag, kafka_topic_partition_current_offset, ...).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-exporter
+  labels:
+    app: kafka-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka-exporter
+  template:
+    metadata:
+      labels:
+        app: kafka-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9308"
+        prometheus.io/path: /metrics
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: kafka-exporter
+          image: danielqsj/kafka-exporter:v1.11.0
+          args:
+            - --kafka.server=kafka:9092
+          ports:
+            - name: metrics
+              containerPort: 9308
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 96Mi

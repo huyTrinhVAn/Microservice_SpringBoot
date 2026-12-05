@@ -83,6 +83,18 @@ class FailureClassifierTest {
         assertThat(FailureClassifier.isDeserializationFailure(ex)).isFalse();
     }
 
+    @Test
+    void deadLetterReason_labelsEachFailureKind() {
+        assertThat(FailureClassifier.deadLetterReason(new ListenerExecutionFailedException("x",
+                new com.ecommerce.enrichment.client.ReferenceDataNotFoundException("product 1 not found")))).isEqualTo("not_found");
+        assertThat(FailureClassifier.deadLetterReason(deserializationFailure(new SerializationException("Unknown magic byte!"))))
+                .isEqualTo("poison_pill");
+        assertThat(FailureClassifier.deadLetterReason(deserializationFailure(
+                new SerializationException("x", new ConnectException("refused"))))).isEqualTo("schema_registry_unavailable");
+        assertThat(FailureClassifier.deadLetterReason(new ListenerExecutionFailedException("x",
+                new IllegalStateException("boom")))).isEqualTo("retries_exhausted");
+    }
+
     private static Exception deserializationFailure(Throwable cause) {
         DeserializationException de = new DeserializationException("failed to deserialize", new byte[] {0, 0, 0, 0, 1}, false, cause);
         return new ListenerExecutionFailedException("Listener failed", de);

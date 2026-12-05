@@ -15,6 +15,10 @@ eureka:
   client:
     enabled: false
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
   tracing:
     enabled: false
   endpoint:

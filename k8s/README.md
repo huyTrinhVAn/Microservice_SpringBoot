@@ -31,8 +31,9 @@ k8s/
 │                         # Schema Registry, Keycloak (+ realm JSON), Kafka UI
 ├── apps/                 # Deployment + Service for gateway, product, user, order, enrichment, notification
 │   └── config/           # Spring config per service for the "k8s" profile
+├── observability/        # Prometheus (+RBAC), kafka-exporter, Loki + Alloy, Grafana (+ dashboard JSON)
 ├── build-images.sh       # builds the app images inside minikube's Docker daemon
-└── port-forward.sh       # exposes gateway, Keycloak and Kafka UI on localhost
+└── port-forward.sh       # exposes gateway, Keycloak, Kafka UI, Grafana and Prometheus on localhost
 ```
 
 ## Run it
@@ -51,7 +52,7 @@ minikube start -p ecommerce --driver=docker --memory=6144 --cpus=6
 kubectl apply -k k8s
 kubectl -n ecommerce get pods -w        # wait until all pods are READY 1/1 (a few minutes)
 
-# 4. Expose gateway (8080), Keycloak (8443) and Kafka UI (8090) on localhost
+# 4. Expose gateway (8080), Keycloak (8443), Kafka UI (8090), Grafana (3000), Prometheus (9090)
 ./k8s/port-forward.sh
 ```
 
@@ -102,5 +103,9 @@ Changing a file in `apps/config/` and re-running `kubectl apply -k k8s` creates 
 - **StatefulSet stuck on a broken pod.** A StatefulSet won't roll a pod that isn't Ready, so after fixing the Mongo probe
   `mongo-0` had to be deleted by hand to pick up the new spec.
 - **Secrets** in `kustomization.yaml` are local dev values. A real cluster would use External Secrets or Sealed Secrets.
+- **Observability.** Pods opt in to scraping with `prometheus.io/scrape|port|path` annotations. Prometheus discovers
+  them with `kubernetes_sd_configs` and a namespace-scoped `Role` (read pods only). Alloy reads pod logs through the
+  API (`pods/log`), so no hostPath mounts are needed, and turns the Spring log level into a Loki label. Grafana
+  datasources and the dashboard are provisioned from ConfigMaps, so a fresh cluster comes up with them ready.
 - **Not deployed on Kubernetes:** Eureka and Config Server (replaced, see above), RabbitMQ (only used by Spring Cloud Bus for
   config refresh), Zipkin and pgAdmin (to save memory).

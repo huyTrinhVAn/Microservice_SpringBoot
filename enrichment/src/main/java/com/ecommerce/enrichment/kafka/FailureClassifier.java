@@ -1,5 +1,6 @@
 package com.ecommerce.enrichment.kafka;
 
+import com.ecommerce.enrichment.client.ReferenceDataNotFoundException;
 import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import org.apache.kafka.common.errors.SerializationException;
 import org.springframework.kafka.support.serializer.DeserializationException;
@@ -50,6 +51,20 @@ final class FailureClassifier {
             }
         }
         return false;
+    }
+
+    /** Low-cardinality label for the enrichment_dead_lettered_total metric. */
+    static String deadLetterReason(Throwable ex) {
+        if (findCause(ex, ReferenceDataNotFoundException.class) != null) {
+            return "not_found";
+        }
+        if (isSchemaRegistryUnavailable(ex)) {
+            return "schema_registry_unavailable";
+        }
+        if (isDeserializationFailure(ex)) {
+            return "poison_pill";
+        }
+        return "retries_exhausted";
     }
 
     private static <T extends Throwable> T findCause(Throwable ex, Class<T> type) {

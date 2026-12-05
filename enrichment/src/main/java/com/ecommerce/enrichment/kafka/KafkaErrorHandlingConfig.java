@@ -1,5 +1,6 @@
 package com.ecommerce.enrichment.kafka;
 
+import com.ecommerce.enrichment.EnrichmentMetrics;
 import com.ecommerce.enrichment.client.ReferenceDataNotFoundException;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
@@ -56,6 +57,7 @@ public class KafkaErrorHandlingConfig {
 
     @Bean
     CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, Object> avroTemplate,
+                                         EnrichmentMetrics metrics,
                                          KafkaProperties kafkaProperties,
                                          @Value("${enrichment.topics.dlt}") String dltTopic,
                                          @Value("${enrichment.retry.max-retries}") int maxRetries,
@@ -83,7 +85,11 @@ public class KafkaErrorHandlingConfig {
         registryBackOff.setMultiplier(2.0);
         registryBackOff.setMaxInterval(30_000);
 
-        DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
+        // Count every dead-lettered record by reason before publishing it to the DLT
+        DefaultErrorHandler handler = new DefaultErrorHandler((record, ex) -> {
+            metrics.deadLettered(FailureClassifier.deadLetterReason(ex));
+            recoverer.accept(record, ex);
+        }, backOff);
         handler.addNotRetryableExceptions(ReferenceDataNotFoundException.class);
         // Spring Kafka treats every DeserializationException as fatal; decide per cause instead (see FailureClassifier).
         handler.removeClassification(DeserializationException.class);
@@ -96,9 +102,11 @@ public class KafkaErrorHandlingConfig {
             }
             return null;                              // anything else: the default back-off above
         });
-        handler.setRetryListeners((record, ex, attempt) ->
-                log.warn("Enrichment attempt {} failed for key {}: {}", attempt, record.key(),
-                        NestedExceptionUtils.getMostSpecificCause(ex).toString()));
+        handler.setRetryListeners((record, ex, attempt) -> {
+            Throwable root = NestedExceptionUtils.getMostSpecificCause(ex);
+            metrics.failedAttempt(root.getClass().getSimpleName());
+            log.warn("Enrichment attempt {} failed for key {}: {}", attempt, record.key(), root.toString());
+        });
         return handler;
     }
 

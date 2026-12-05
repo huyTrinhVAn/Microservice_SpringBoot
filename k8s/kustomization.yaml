@@ -1,4 +1,5 @@
 # Deploy everything:   kubectl apply -k k8s
+# Add monitoring:      kubectl apply -k k8s/observability   (optional, ~1 GB more RAM)
 # Render only:         kubectl kustomize k8s
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

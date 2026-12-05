@@ -30,6 +30,13 @@ class GatewaySecurityTest {
     }
 
     @Test
+    void prometheusMetricsArePublicForScraping() {
+        client.get().uri("/actuator/prometheus").exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).value(body -> org.assertj.core.api.Assertions.assertThat(body).contains("jvm_memory_used_bytes"));
+    }
+
+    @Test
     void apiRoutesRequireAuthentication() {
         client.get().uri("/api/products").exchange().expectStatus().isUnauthorized();
     }
