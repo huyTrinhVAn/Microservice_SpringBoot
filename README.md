@@ -53,7 +53,8 @@ flowchart LR
 
 **Java 21, Spring Boot 4, Spring Cloud 2025** · Spring Cloud Gateway, Resilience4j · **Kafka, Spring Kafka,
 Spring Cloud Stream, Avro + Confluent Schema Registry** · Keycloak (OAuth2/JWT) · PostgreSQL (JPA), MongoDB ·
-JUnit 5, Mockito, **Testcontainers** · Docker, **Kubernetes (Kustomize)**, GitHub Actions · Actuator, Micrometer, Zipkin, Kafka UI
+JUnit 5, Mockito, **Testcontainers** · Docker, **Kubernetes (Kustomize)**, GitHub Actions ·
+**Prometheus, Grafana, Loki, Alloy**, Micrometer, Zipkin, Kafka UI
 
 ## Event pipeline: ingest → enrich → distribute
 
@@ -87,6 +88,33 @@ root cause and retries those orders.
 - Events are keyed by `orderId`, so all events of one order stay in order. Each event carries an `eventId` so
   consumers can de-duplicate.
 
+## Observability (Kubernetes)
+
+```mermaid
+flowchart LR
+    apps[services<br/>/actuator/prometheus] --> prom[(Prometheus)]
+    kexp[kafka-exporter<br/>consumer lag] --> prom
+    pods[pod logs] --> alloy[Alloy] --> loki[(Loki)]
+    prom --> graf[Grafana]
+    loki --> graf
+```
+
+![Grafana dashboard](docs/images/grafana-dashboard.png)
+
+One provisioned Grafana dashboard ([`ecommerce.json`](k8s/observability/grafana/ecommerce.json)) shows:
+
+- **Pipeline:** orders enriched, dead-lettered by reason, failed attempts by root cause, enrichment p50/p95, and consumer lag
+  per group. Business metrics come from Micrometer in enrichment-service; lag comes from kafka-exporter.
+- **Services:** HTTP rate, p95 latency, 5xx errors, JVM heap, and scrape targets up.
+- **Logs:** warnings and errors from every pod, plus the pipeline log lines, via Loki.
+
+Prometheus finds pods through the Kubernetes API, with read access to pods in this namespace only, and scrapes the
+ones annotated `prometheus.io/scrape`. The gateway serves actuator on a separate port (9091) that its Service doesn't
+expose, so metrics aren't public.
+
+The stack is an optional add-on (~1 GB RAM): `kubectl apply -k k8s/observability`, then `./k8s/port-forward.sh` and
+open http://localhost:3000. `./k8s/demo-traffic.sh 30` places orders so the charts have data.
+
 ## Getting started
 
 **Docker Compose** (≈ 8 GB RAM for Docker):
@@ -102,7 +130,8 @@ docker exec -i keycloak bash < keycloak/setup-realm.sh    # one-off: Keycloak re
 ```bash
 minikube start -p ecommerce --driver=docker --memory=6144 --cpus=6
 ./k8s/build-images.sh && kubectl apply -k k8s    # realm is imported automatically
-./k8s/port-forward.sh                            # gateway :8080, Keycloak :8443, Kafka UI :8090
+kubectl apply -k k8s/observability               # optional: Prometheus, Grafana, Loki
+./k8s/port-forward.sh                            # gateway :8080, Keycloak :8443, Kafka UI :8090, Grafana :3000
 ```
 
 **Try it** (same for both):
@@ -154,6 +183,7 @@ ecom-application/                   earlier monolith (not part of the stack)
 - [x] Kafka + Avro + Schema Registry, schema compatibility tests
 - [x] Enrichment pipeline with retries and dead-letter topic
 - [x] Kubernetes-native deployment
-- [ ] Observability: Prometheus + Grafana (consumer lag, DLT rate, retries) + Loki for logs
+- [x] Observability on Kubernetes: Prometheus, Grafana (pipeline and service dashboard), Loki for logs
+- [ ] Alerts (e.g. DLT rate > 0, consumer lag growing)
 - [ ] DLT replay tool
 - [ ] Kubernetes in CI (kind smoke test), images on GHCR

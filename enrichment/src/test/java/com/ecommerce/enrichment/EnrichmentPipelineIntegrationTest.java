@@ -9,10 +9,14 @@ import com.ecommerce.events.OrderCreatedEvent;
 import com.ecommerce.events.OrderEnrichedEvent;
 import com.ecommerce.events.OrderEventItem;
 import com.ecommerce.events.OrderEventStatus;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.confluent.kafka.serializers.KafkaAvroDeserializer;
 import io.confluent.kafka.serializers.KafkaAvroDeserializerConfig;
 import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import io.confluent.kafka.serializers.KafkaAvroSerializerConfig;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -24,9 +28,13 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.test.utils.ContainerTestUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -64,11 +72,29 @@ class EnrichmentPipelineIntegrationTest {
     // Singleton container (see order-service tests): stays up until the JVM exits.
     static {
         kafka.start();
+        // Create the input topic up front: relying on auto-creation on first send made tests flaky on a busy machine.
+        try (AdminClient admin = AdminClient.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            admin.createTopics(List.of(new NewTopic(INPUT, 1, (short) 1))).all().get();
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not create topic " + INPUT, e);
+        }
     }
 
     @DynamicPropertySource
     static void kafkaProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers);
+    }
+
+    @Autowired
+    private MeterRegistry meterRegistry;
+    @Autowired
+    private KafkaListenerEndpointRegistry listenerRegistry;
+
+    /** Don't publish before the app's consumer owns the partition (slow on a busy machine). */
+    @BeforeEach
+    void waitForConsumerAssignment() {
+        listenerRegistry.getListenerContainers()
+                .forEach(container -> ContainerTestUtils.waitForAssignment(container, 1));
     }
 
     @MockitoBean
@@ -92,6 +118,8 @@ class EnrichmentPipelineIntegrationTest {
             assertThat(item.getCategory()).isEqualTo("Electronics");
         });
         assertThat(enriched.getTotalAmount()).isEqualByComparingTo("3000.00");
+        assertThat(meterRegistry.get("enrichment.events").counter().count()).isGreaterThanOrEqualTo(1);
+        assertThat(meterRegistry.get("enrichment.duration").timer().count()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
@@ -106,6 +134,7 @@ class EnrichmentPipelineIntegrationTest {
         assertThat(header(dead, "kafka_dlt-exception-message")).contains("product 404 not found");
         assertThat(header(dead, "kafka_dlt-original-topic")).isEqualTo(INPUT);
         verify(productClient, times(1)).getProduct("404");   // permanent error: no retries
+        assertThat(deadLettered("not_found")).isGreaterThanOrEqualTo(1);
     }
 
     @Test
@@ -122,6 +151,8 @@ class EnrichmentPipelineIntegrationTest {
         OrderEnrichedEvent enriched = (OrderEnrichedEvent) awaitRecord(OUTPUT, String.valueOf(orderId), avroConsumerProps()).value();
         assertThat(enriched.getCustomer().getEmail()).isEqualTo("carol@example.com");
         verify(userClient, times(3)).getUser("carol");        // 2 failures + 1 success
+        assertThat(meterRegistry.get("enrichment.failed.attempts").tag("cause", "ResourceAccessException").counter().count())
+                .isGreaterThanOrEqualTo(2);
     }
 
     @Test
@@ -137,6 +168,7 @@ class EnrichmentPipelineIntegrationTest {
         // exception-fqcn is the listener wrapper; the root cause is in exception-cause-fqcn
         assertThat(header(dead, "kafka_dlt-exception-cause-fqcn")).contains("HttpServerErrorException");
         verify(productClient, times(4)).getProduct("503");   // 1 attempt + 3 retries
+        assertThat(deadLettered("retries_exhausted")).isGreaterThanOrEqualTo(1);
     }
 
     @Test
@@ -155,6 +187,7 @@ class EnrichmentPipelineIntegrationTest {
         ConsumerRecord<String, Object> dead = awaitRecord(DLT, poisonKey, bytesConsumerProps());
         assertThat((byte[]) dead.value()).isEqualTo(garbage);   // original bytes preserved for inspection
         assertThat(header(dead, "kafka_dlt-exception-fqcn")).contains("DeserializationException");
+        assertThat(deadLettered("poison_pill")).isGreaterThanOrEqualTo(1);
 
         // A valid order published after the poison pill is still processed.
         long orderId = 1005;
@@ -215,7 +248,7 @@ class EnrichmentPipelineIntegrationTest {
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         try (KafkaConsumer<String, Object> consumer = new KafkaConsumer<>(props)) {
             consumer.subscribe(List.of(topic));
-            Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(60));
             while (Instant.now().isBefore(deadline)) {
                 for (ConsumerRecord<String, Object> record : consumer.poll(Duration.ofMillis(500))) {
                     if (key.equals(record.key())) {
@@ -225,6 +258,10 @@ class EnrichmentPipelineIntegrationTest {
             }
         }
         throw new AssertionError("No record with key " + key + " on " + topic);
+    }
+
+    private double deadLettered(String reason) {
+        return meterRegistry.get("enrichment.dead.lettered").tag("reason", reason).counter().count();
     }
 
     private static String header(ConsumerRecord<?, ?> record, String name) {

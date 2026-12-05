@@ -25,6 +25,14 @@ keycloak:
     client-uid: badb78e2-a572-470d-82a3-89ab440aa8a7   # id of client oauth2-pkce (k8s/infra/keycloak-realm.json)
 
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # histogram buckets -> p95 latency in Grafana
   endpoint:
     health:
       probes:

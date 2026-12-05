@@ -1,5 +1,6 @@
 package com.ecommerce.enrichment.kafka;
 
+import com.ecommerce.enrichment.EnrichmentMetrics;
 import com.ecommerce.enrichment.OrderEnricher;
 import com.ecommerce.events.OrderCreatedEvent;
 import com.ecommerce.events.OrderEnrichedEvent;
@@ -21,13 +22,16 @@ public class OrderCreatedListener {
     private static final Logger log = LoggerFactory.getLogger(OrderCreatedListener.class);
 
     private final OrderEnricher enricher;
+    private final EnrichmentMetrics metrics;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final String outputTopic;
 
     public OrderCreatedListener(OrderEnricher enricher,
+                                EnrichmentMetrics metrics,
                                 KafkaTemplate<String, Object> kafkaTemplate,
                                 @Value("${enrichment.topics.output}") String outputTopic) {
         this.enricher = enricher;
+        this.metrics = metrics;
         this.kafkaTemplate = kafkaTemplate;
         this.outputTopic = outputTopic;
     }
@@ -38,16 +42,26 @@ public class OrderCreatedListener {
      * The offset is only committed after the enriched event has been written, so nothing is lost.
      */
     @KafkaListener(topics = "${enrichment.topics.input}")
-    public void onOrderCreated(ConsumerRecord<String, OrderCreatedEvent> record)
-            throws ExecutionException, InterruptedException, TimeoutException {
+    public void onOrderCreated(ConsumerRecord<String, OrderCreatedEvent> record) {
         OrderCreatedEvent event = record.value();
         log.info("Enriching order {} (partition {}, offset {})", event.getOrderId(), record.partition(), record.offset());
 
-        OrderEnrichedEvent enriched = enricher.enrich(event);
-
-        // Block until the broker acknowledges, so a failed send is retried instead of silently dropped.
-        kafkaTemplate.send(outputTopic, String.valueOf(enriched.getOrderId()), enriched).get(10, TimeUnit.SECONDS);
+        OrderEnrichedEvent enriched = metrics.timeEnrichment(() -> enrichAndPublish(event));
         log.info("Published enriched order {} to {} for customer {}",
                 enriched.getOrderId(), outputTopic, enriched.getCustomer().getEmail());
+    }
+
+    private OrderEnrichedEvent enrichAndPublish(OrderCreatedEvent event) {
+        OrderEnrichedEvent enriched = enricher.enrich(event);
+        try {
+            // Block until the broker acknowledges, so a failed send is retried instead of silently dropped.
+            kafkaTemplate.send(outputTopic, String.valueOf(enriched.getOrderId()), enriched).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while publishing order " + enriched.getOrderId(), e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new IllegalStateException("Failed to publish enriched order " + enriched.getOrderId(), e);
+        }
+        return enriched;
     }
 }

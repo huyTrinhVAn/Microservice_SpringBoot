@@ -35,6 +35,10 @@ spec:
     metadata:
       labels:
         app: gateway
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9091"
+        prometheus.io/path: /actuator/prometheus
     spec:
       enableServiceLinks: false
       terminationGracePeriodSeconds: 30
@@ -45,6 +49,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # Actuator on its own port: reachable by probes and Prometheus, not exposed by the Service
+            - name: management
+              containerPort: 9091
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: k8s
@@ -65,21 +72,21 @@ spec:
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 5
             failureThreshold: 60
             timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 10
             failureThreshold: 6
             timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: http
+              port: management
             periodSeconds: 5
             failureThreshold: 3
             timeoutSeconds: 5   # JVMs answer slowly under CPU pressure; default 1s causes restart storms
